@@ -13,6 +13,10 @@ public class BarcodeProcessor {
 
     public void processInput(String input) {
         System.out.println("Processing: " + input);
+        if (input == null || input.isBlank()) {
+            System.out.println("Invalid Input");
+            return;
+        }
         switch (input.charAt(0)) {
             case 'C':
                 currentContainer = input;

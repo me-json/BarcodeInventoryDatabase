@@ -12,18 +12,26 @@ mvn clean package
 
 Maven compiles the Java files directly under `src/` and bundles the dependencies into `target/waterfront-inventory-1.0-SNAPSHOT.jar`. The Shade plugin sets the entry point to `Main`.
 
+## Tests
+
+Run `mvn test` to check scan handling, SQLite schema initialization and configuration validation. Each scan test uses a fresh in-memory SQLite database. Tests use synthetic settings and require no broker or `.env` file.
+
 ## Run locally
 
-Install the Mosquitto client tools and make sure `mosquitto_sub` is on your PATH. Review the broker settings in `src/Main.java` before starting. The listener connects immediately, subscribes to `#`, and prints incoming messages.
+Install the Mosquitto client tools and put `mosquitto_sub` on your PATH. Start a separate development broker on loopback port 18883 with the sample credentials, or adjust the local settings to match your test broker. The app subscribes to `#` and prints incoming messages.
 
-**Before deployment**, rotate the broker credentials committed in the source and move them out of the code. The current listener also passes the password as a command-line argument.
-
-Set `INVENTORY_DB` to a writable SQLite file in an existing directory. Without this variable, the app can create a file named `null`. The app reads the process environment directly and does not load a dotenv file.
+Copy `.env.example` to `.env` once. In IntelliJ, run `Main` with the repository root as the working directory and select `.env` in the environment variables field. Java reads the process environment directly. For a shell run with the supplied development values, use
 
 ```sh
-export INVENTORY_DB="$PWD/inventory.db"
+set -a
+. ./.env
+set +a
 java -jar target/waterfront-inventory-1.0-SNAPSHOT.jar
 ```
+
+Startup requires `INVENTORY_DB` (a writable SQLite path), `MQTT_HOST`, `MQTT_USERNAME` and `MQTT_PASSWORD`. The optional `MQTT_PORT` defaults to 1883. Configuration is validated before opening SQLite.
+
+Keep production credentials outside Git. The current subscriber still receives the password as a command-line argument. A deployment previously setting only `INVENTORY_DB` must also supply the broker settings before upgrading.
 
 Startup creates the inventory table if needed. Press Ctrl+C to stop.
 
@@ -47,6 +55,7 @@ Each item has one row. Moving it updates its container and timestamp in place.
 
 ## Source guide
 
+- `Config.java` validates environment settings.
 - `Main.java` opens SQLite and starts the MQTT listener.
 - `MqttBarcodeListener.java` reads messages from the Mosquitto subprocess.
 - `BarcodeProcessor.java` tracks the selected container and handles scans.

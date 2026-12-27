@@ -5,7 +5,8 @@ import java.sql.Statement;
 
 public class Main {
     public static void main(String[] args) throws SQLException {
-        String dbPath = System.getenv("INVENTORY_DB");
+        Config config = Config.fromEnvironment();
+        String dbPath = config.databasePath();
         System.out.println("DB path: " + dbPath);
 
         Connection conn = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
@@ -17,7 +18,8 @@ public class Main {
         BarcodeProcessor barcodeProcessor = new BarcodeProcessor(conn);
         System.out.println("Starting Listener");
         MqttBarcodeListener listener = new MqttBarcodeListener(
-                barcodeProcessor, "10.182.100.44", 1883, "scanner", "banana1922"
+                barcodeProcessor, config.mqttHost(), config.mqttPort(),
+                config.mqttUsername(), config.mqttPassword()
         );
         listener.start();
     }
