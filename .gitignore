@@ -28,3 +28,33 @@ bin/
 
 ### Mac OS ###
 .DS_Store
+
+### Maven and Java ###
+/target/
+*.class
+*.jar
+!/.mvn/wrapper/maven-wrapper.jar
+/dependency-reduced-pom.xml
+
+### IntelliJ project files ###
+.idea/
+*.iml
+*.ipr
+*.iws
+
+### Local runtime data ###
+*.log
+*.log.*
+*.db
+*.sqlite
+*.sqlite3
+*-wal
+*-shm
+*-journal
+/dbPath
+/null
+
+### Local environment ###
+.env
+.env.*
+!.env.example

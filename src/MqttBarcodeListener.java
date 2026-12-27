@@ -8,7 +8,6 @@ public class MqttBarcodeListener {
     private final int port;
     private final String username;
     private final String password;
-    private Process process;
 
     public MqttBarcodeListener(BarcodeProcessor barcodeProcessor,
                                String host, int port,
@@ -23,7 +22,7 @@ public class MqttBarcodeListener {
     public void start() {
         try {
             // Start mosquitto_sub process
-            process = new ProcessBuilder(
+            Process process = new ProcessBuilder(
                     "mosquitto_sub",
                     "-h", host,
                     "-p", String.valueOf(port),
@@ -34,7 +33,6 @@ public class MqttBarcodeListener {
             ).redirectErrorStream(true) // merge stdout & stderr
                     .start();
 
-            // Event-like stream processing
             BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
             reader.lines().forEach(line -> {
                 System.out.println("Input Received: " + line);
@@ -51,12 +49,6 @@ public class MqttBarcodeListener {
 
         } catch (IOException e) {
             e.printStackTrace();
-        }
-    }
-
-    public void stop() {
-        if (process != null) {
-            process.destroy();
         }
     }
 }
