@@ -8,11 +8,11 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ConfigTest {
     private final Map<String, String> env = new HashMap<>(Map.of(
-            "INVENTORY_DB", ":memory:", "MQTT_HOST", "localhost",
+            "DB_URL", "jdbc:sqlite::memory:", "MQTT_HOST", "localhost",
             "MQTT_USERNAME", "test", "MQTT_PASSWORD", "test-only"));
 
     @ParameterizedTest
-    @ValueSource(strings = {"INVENTORY_DB", "MQTT_HOST", "MQTT_USERNAME", "MQTT_PASSWORD"})
+    @ValueSource(strings = {"DB_URL", "MQTT_HOST", "MQTT_USERNAME", "MQTT_PASSWORD"})
     void rejectsMissingOrBlankSettings(String key) {
         env.remove(key);
         assertTrue(assertThrows(IllegalArgumentException.class,
@@ -33,5 +33,32 @@ class ConfigTest {
     void rejectsInvalidPort(String port) {
         env.put("MQTT_PORT", port);
         assertThrows(IllegalArgumentException.class, () -> Config.fromEnvironment(env));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"inventory.db", "jdbc:sqlite:", "jdbc:mysql://localhost/db", "jdbc:postgresql:"})
+    void rejectsInvalidDatabaseSettings(String url) {
+        env.put("DB_URL", url);
+        assertThrows(IllegalArgumentException.class, () -> Config.fromEnvironment(env));
+    }
+
+    @Test
+    void readsPostgresCredentialsWithoutPrintingThem() {
+        env.put("DB_URL", "jdbc:postgresql://localhost/inventory");
+        env.put("DB_USERNAME", "inventory");
+        env.put("DB_PASSWORD", "sample-password");
+        Config config = Config.fromEnvironment(env);
+        assertEquals("inventory", config.dbUsername());
+        assertEquals("sample-password", config.dbPassword());
+        assertFalse(config.toString().contains(config.dbPassword()));
+    }
+
+    @Test
+    void logLevelDefaultsToInfoAndRejectsUnknownLevels() {
+        assertEquals("INFO", Config.logLevel(env));
+        env.put("LOG_LEVEL", "debug");
+        assertEquals("DEBUG", Config.logLevel(env));
+        env.put("LOG_LEVEL", "verbose");
+        assertThrows(IllegalArgumentException.class, () -> Config.logLevel(env));
     }
 }

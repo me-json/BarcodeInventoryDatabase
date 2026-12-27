@@ -1,26 +1,22 @@
+import java.io.IOException;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.SQLException;
-import java.sql.Statement;
 
 public class Main {
-    public static void main(String[] args) throws SQLException {
+    public static void main(String[] args) throws SQLException, IOException, InterruptedException {
+        // Set SimpleLogger options before JDBC or application code obtains a logger.
+        System.setProperty("org.slf4j.simpleLogger.defaultLogLevel", Config.logLevel(System.getenv()));
+        System.setProperty("org.slf4j.simpleLogger.logFile", "System.out");
+        System.setProperty("org.slf4j.simpleLogger.showDateTime", "true");
+        System.setProperty("org.slf4j.simpleLogger.dateTimeFormat", "yyyy-MM-dd'T'HH:mm:ss.SSSXXX");
+        var log = org.slf4j.LoggerFactory.getLogger(Main.class);
         Config config = Config.fromEnvironment();
-        String dbPath = config.databasePath();
-        System.out.println("DB path: " + dbPath);
-
-        Connection conn = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
-
-        // Create table at startup
-        Statement stmt = conn.createStatement();
-        stmt.execute(InventoryQueries.CREATE_TABLE);
-
-        BarcodeProcessor barcodeProcessor = new BarcodeProcessor(conn);
-        System.out.println("Starting Listener");
-        MqttBarcodeListener listener = new MqttBarcodeListener(
-                barcodeProcessor, config.mqttHost(), config.mqttPort(),
-                config.mqttUsername(), config.mqttPassword()
-        );
-        listener.start();
+        try (Connection conn = Database.connect(config)) {
+            Database.initialize(conn);
+            BarcodeProcessor processor = new BarcodeProcessor(conn);
+            log.info("Starting MQTT listener");
+            new MqttBarcodeListener(processor, config.mqttHost(), config.mqttPort(),
+                    config.mqttUsername(), config.mqttPassword()).start();
+        }
     }
 }

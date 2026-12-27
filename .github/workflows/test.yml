@@ -1,0 +1,46 @@
+name: Inventory tests
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: inventory_test
+          POSTGRES_USER: inventory_test
+          POSTGRES_PASSWORD: ci-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U inventory_test -d inventory_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - name: Test and package
+        env:
+          TEST_POSTGRES_URL: jdbc:postgresql://127.0.0.1:5432/inventory_test
+          TEST_POSTGRES_USERNAME: inventory_test
+          TEST_POSTGRES_PASSWORD: ci-only
+        run: mvn --batch-mode --no-transfer-progress verify
+      - name: Confirm both database suites ran
+        run: |
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          for name in ("BarcodeProcessorTest", "PostgresBarcodeProcessorTest"):
+              suite = ET.parse(f"target/surefire-reports/TEST-{name}.xml").getroot()
+              if int(suite.attrib["tests"]) == 0 or int(suite.attrib["skipped"]):
+                  raise SystemExit(f"Missing or skipped tests in {name}")
+          PY

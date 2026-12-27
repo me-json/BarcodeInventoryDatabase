@@ -11,20 +11,29 @@ class BarcodeProcessorTest {
 
     @BeforeEach
     void start() throws SQLException {
-        db = DriverManager.getConnection("jdbc:sqlite::memory:");
-        initialize();
+        db = Database.connect(databaseConfig());
+        if (db.getMetaData().getDatabaseProductName().equals("PostgreSQL")) {
+            db.setAutoCommit(false);
+            try (var statement = db.createStatement()) {
+                String schema = "test_" + java.util.UUID.randomUUID().toString().replace("-", "");
+                statement.execute("CREATE SCHEMA " + schema);
+                statement.execute("SET LOCAL search_path TO " + schema);
+            }
+        }
+        Database.initialize(db);
         scanner = new BarcodeProcessor(db);
     }
 
-    private void initialize() throws SQLException {
-        try (Statement statement = db.createStatement()) {
-            statement.execute(InventoryQueries.CREATE_TABLE);
-        }
+    Config databaseConfig() {
+        return new Config("jdbc:sqlite::memory:", null, null, "localhost", 1883, "test", "test");
     }
 
     @AfterEach
     void close() throws SQLException {
-        db.close();
+        if (db == null) return;
+        try (Connection connection = db) {
+            if (!connection.getAutoCommit()) connection.rollback();
+        }
     }
 
     private void assertInventory(Map<String, String> expected) throws SQLException {
@@ -90,7 +99,7 @@ class BarcodeProcessorTest {
     void repeatingSchemaInitializationPreservesInventory() throws SQLException {
         scanner.processInput("C001");
         scanner.processInput("I001");
-        initialize();
+        Database.initialize(db);
         assertInventory(Map.of("I001", "C001"));
     }
 }
