@@ -3,80 +3,49 @@
 ## Current scan path
 
 ```text
-Scanner → external MQTT broker → mosquitto_sub → MqttBarcodeListener
-                                                    ↓
-                                            BarcodeProcessor
-                                                    ↓
-                                      JDBC → SQLite or PostgreSQL
+Embedded Moquette → publisher client ID ─┐
+HTTP bearer token → station suffix ──────┤
+Serial            → port name ───────────┤
+External Paho     → exact topic ─────────┴→ ScanEvent → BarcodeProcessor → JDBC
 ```
 
-The current presentation service reads SQLite independently. Java does not launch Datasette. The listener subscribes to all topics and extracts the barcode from compact JSON. One processor holds one selected container in memory. A restart clears that selection.
+Datasette currently reads the SQLite file independently.
 
 ## Decisions in use
 
 | Decision | Reason and trade-off |
 | --- | --- |
-| Keep parsing in the listener | Scanner-specific formats stay outside the assignment rules. The current string extractor is sensitive to whitespace. |
-| Use parameterized JDBC statements | The schema has one table. Both engines support the existing upsert. An item barcode identifies one current assignment. Previous assignments are overwritten. |
-| Use one connection per running application | The current listener processes scans sequentially. Concurrent inputs will require explicit ordering and connection ownership. |
+| Normalize payloads in the listener | Gson reads JSON objects and strings. Plain barcodes follow the same validation. Each ScanEvent carries scanner ID, barcode and receipt time. |
+| Use parameterized JDBC statements | Keep the current assignment in inventory and append each recognized scan to scan_history within the same transaction. |
+| Serialize scan processing per instance | A synchronized processor protects the shared JDBC connection and per-scanner selections. Embedded interception uses a single worker. Different processes still coordinate through the database. |
 | Choose the driver through the JDBC URL | The same JAR runs on both engines. Maven Shade must merge JDBC service registrations. SQLite remains the garage deployment until the presentation layer is ready. |
-| Read settings from the process environment | IntelliJ and deployment tooling can supply different values. Java does not load dotenv files. The current Mosquitto subprocess receives a password argument. |
+| Read settings from the process environment | IntelliJ and deployment tooling can supply different values. Java does not load dotenv files. Restart after changing credentials. |
 
 ## Verification and deployment
 
 GitHub Actions uses ephemeral databases to exercise the same scanner rules on both engines. CI needs no production credentials or network access to a deployment. The hosting environment owns rollout, backups, log retention and rollback. See the [deployment guide](DEPLOYMENT.md).
 
-## Planned architecture
+## Scanner identity and future extensions
 
 ### Stations and identity
 
-Give each scanner a stable ID independent of its location, login and transport. A deployment-owned registry maps each scanner to a site, input and credential reference. Store secrets separately. A scanner can move between sites or rotate credentials without losing its history.
+The implemented MQTT selection key is the publisher client ID in embedded mode and the concrete topic in external mode. Identity is discovered from the transport. No registry, IP address or location is required. Credentials authorize access. Client IDs are self-reported, so a scan cannot establish who operated the device. Duplicate client IDs may disconnect one another and reuse the same selection. Unique logins help revoke access but do not bind a device to an ID.
 
-- Embedded MQTT can associate an authenticated login with an allowed scanner. For external MQTT, require a broker-enforced mapping such as a distinct publish topic per scanner. The current subscriber sees topic and payload. Its own login does not identify the publisher.
-- Map HTTP credentials and configured serial ports to the same scanner IDs. Treat a claimed identity in a payload as unverified.
-- Keep an optional operator identity separate. A device login alone cannot establish who held it. A future identity provider could supply an authenticated operator ID without changing barcode rules. No identity provider is required.
+An optional future registry could add friendly names and locations. Leave operator identity separate for future identity provider integration.
 
-### Registration contract for phase 6
-
-Register each scanner once with a stable ID and site. Put protocol-specific credentials under the relevant listener configuration. The following is a design example, not a supported configuration file yet.
-
-```yaml
-scanners:
-  garage:
-    site: home
-  packing:
-    site: warehouse
-
-mqtt:
-  mode: embedded
-  users:
-    - username: scanner
-      password_env: GARAGE_SCANNER_PASSWORD
-      scanner: garage
-
-http:
-  clients:
-    - scanner: packing
-      token_env: PACKING_SCANNER_TOKEN
-```
-
-Require a unique login per embedded MQTT scanner. Preserve the existing garage device settings and topic during cutover. Bind an accepted publish to its authenticated connection. A shared login cannot distinguish two devices. Reject duplicate credential mappings and unknown scanner references at startup.
-
-For HTTP, send a per-scanner bearer token over HTTPS to `POST /api/scans`. Resolve the station from the credential before accepting a scan. Reject missing or invalid tokens and conflicting identity claims without changing selection or inventory. Keep tokens out of URLs, logs and dashboard JavaScript. A serial input uses a configured device-to-scanner binding. Enable only configured listeners.
+HTTP and serial are implemented. Selection keys include the transport so matching station names stay independent. For network clients, use a TLS proxy and send a per-scanner bearer token over HTTPS to `POST /api/scans`. Resolve the station from the credential before accepting a scan. Reject missing or invalid tokens and conflicting identity claims without changing selection or inventory. Keep tokens out of URLs, logs and dashboard JavaScript. A serial input uses a configured device-to-scanner binding. Enable only configured listeners.
 
 ### Concurrent stations
 
-Process each scanner's events in order with its own selected container. Assign each scanner to one active consumer so two subscribers cannot process the same stream independently. On restart or handoff require a fresh container selection unless session recovery is explicitly designed.
-
-For separate Java processes on different machines, use a shared PostgreSQL database. Keep SQLite local to a single deployment. Serialize competing assignments for the same item, including first insertion. A transaction must determine the actual previous container under that protection. Test competing writers before enabling multiple nodes.
+Process each scanner's events in order with its own selected container. Assign each scanner to one active consumer so two subscribers cannot process the same stream independently. Selections survive reconnects in the same process. Require a fresh selection after restart or handoff to another instance.
 
 ### Investigation and history
 
-Support the same movement history and lookup queries on SQLite and PostgreSQL. Keep the inventory row for fast current lookups. Add an append-only movement record for each initial placement and actual change, in the same transaction as the inventory update. Capture event ID, item, previous and new container, scanner ID, site at scan time, input type, server timestamp in UTC and verified operator ID when available. Preserve per-item ordering across writers. Never infer prior movements from the current timestamp.
+The scanner processor owns the JDBC transaction. An insert with conflict handling arbitrates concurrent first placements. SQLite takes its write lock on this first write. PostgreSQL locks an existing item with `SELECT ... FOR UPDATE` before reading its previous container. Both engines update the item and append the outcome together. A failed history write rolls back the assignment. Container selection changes in memory only after commit.
 
-A repeated scan into the same container confirms placement without counting as a move. For example, A → A → B is one transfer after the initial placement. Distinguish transport retries using stable source event IDs where available. A barcode alone cannot identify a retry.
+Each row contains a generated event ID, application receipt time in UTC, transport, scanner ID, barcode, outcome and applicable container values. The nullable principal identifies an embedded MQTT login or HTTP token alias. Serial and external MQTT have no verified publisher principal. No operator identity is inferred. Use unique scanner names across deployments for attribution.
 
-Keep diagnostic scan activity separate from durable movements. A short-lived feed can show container selections, repeats and rejected scans with outcomes. Decide retention before storing every attempt. Avoid raw payloads and credentials. Show a successful move only after commit. A failed transaction must leave neither a changed assignment nor a successful movement record.
+Event IDs order changes to the same item. Concurrent transactions for different items can commit out of sequence. A repeat is recorded as CONFIRMED and could be a retry. Scans alone cannot prove physical placement. Only scans received and committed by this application are covered. Direct database edits, downtime and earlier movements are outside the history. Invalid inputs, authentication failures and failed writes belong in operational logs. The application appends history without automatic expiry. Database administrators can still modify it.
 
 ### Unified inventory dashboard
 
@@ -84,4 +53,4 @@ The intended replacement for Datasette combines partial item and container searc
 
 ### Extension points
 
-Keep barcode classification separate from transport parsing. Preserve I/C defaults and existing values such as CSOLD. Consider alternate identification rules or a parent-container relationship only when needed. Startup only creates a missing table. Future changes require a tested migration. PostgreSQL enforces the 50-character barcode limit.
+Adapters decode the payload. BarcodeProcessor.classifyBarcode validates length and control characters and classifies the code once as container, item or invalid. A future registry could replace that rule without changing the adapters. Config validates non-overlapping, case-sensitive prefixes at startup. Defaults preserve I/C and CSOLD. Consider alternate identification rules or a parent-container relationship only when needed. Startup only creates a missing table. Future changes require a tested migration. PostgreSQL enforces the 50-character barcode limit.

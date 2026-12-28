@@ -6,13 +6,23 @@
 
 - Replace `INVENTORY_DB` with `DB_URL`. Prefix the existing SQLite path with `jdbc:sqlite:`. See [deployment](DEPLOYMENT.md).
 - Provide MQTT host, username and password through the environment. The external Mosquitto subscriber is still required.
-- Direct serial input is no longer included. The current input is MQTT.
+- Serial input is opt-in through `SERIAL_PORT`. External MQTT uses a bundled Java client. Review the topic filter before using a shared broker because plain text barcodes are accepted.
 
 ### Changes
 
+- Added transactional scan history for selections, assignments, moves, confirmations and items scanned without a selection. Existing inventory is preserved. Review the [upgrade notes](DEPLOYMENT.md#scan-history-upgrade) before deployment.
+
+- Added authenticated HTTP scans, CR/LF-delimited serial input and separate selections across transports.
+
+- Added optional `ITEM_PREFIX` and `CONTAINER_PREFIX` settings with backward-compatible defaults.
+
+- Centralized barcode classification and validation in BarcodeProcessor so future inputs share the same rules.
+
+- Added optional embedded MQTT with configurable accounts and independent client ID selections. External mode isolates selections by published topic.
+- Added normalized scan events and support for NETUM JSON, JSON strings and plain text.
 - Added GitHub Actions verification on pushes and pull requests with an isolated PostgreSQL service and checks for skipped database suites.
 
 - Added PostgreSQL support alongside SQLite, with shared assignment tests.
-- Added configurable console logging. Failed assignments no longer produce a success message. Subscriber failures now propagate to the Java process.
+- Added configurable console logging. Failed assignments no longer produce a success message. External MQTT attempts to reconnect after connection loss.
 - Added environment validation and regression tests. Empty scans no longer interrupt processing.
 - Renamed the Maven artifact to `waterfront-inventory` and removed generated artifacts from version control.
