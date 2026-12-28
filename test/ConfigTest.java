@@ -8,7 +8,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ConfigTest {
     private final Map<String, String> env = new HashMap<>(Map.of(
-            "DB_URL", "jdbc:sqlite::memory:", "MQTT_HOST", "localhost",
+            "DB_URL", "jdbc:sqlite::memory:", "MQTT_MODE", "external", "MQTT_HOST", "localhost",
             "MQTT_USERNAME", "test", "MQTT_PASSWORD", "test-only"));
 
     @ParameterizedTest
@@ -51,6 +51,26 @@ class ConfigTest {
         assertEquals("inventory", config.dbUsername());
         assertEquals("sample-password", config.dbPassword());
         assertFalse(config.toString().contains(config.dbPassword()));
+    }
+
+    @Test
+    void defaultsAndSinglePrefixOverride() {
+        assertEquals(new Config.Prefixes("I", "C"), Config.fromEnvironment(env).prefixes());
+        env.put("ITEM_PREFIX", "SKU");
+        assertEquals(new Config.Prefixes("SKU", "C"), Config.fromEnvironment(env).prefixes());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "  ", "C", "CA", " SKU", "S\tK"})
+    void rejectsInvalidItemPrefix(String prefix) {
+        env.put("ITEM_PREFIX", prefix);
+        assertThrows(IllegalArgumentException.class, () -> Config.fromEnvironment(env));
+    }
+
+    @Test
+    void rejectsContainerStartingWithItemPrefix() {
+        env.put("CONTAINER_PREFIX", "ITEM");
+        assertThrows(IllegalArgumentException.class, () -> Config.fromEnvironment(env));
     }
 
     @Test

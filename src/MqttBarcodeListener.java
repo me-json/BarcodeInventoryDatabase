@@ -1,58 +1,84 @@
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
-import java.io.IOException;
+import com.google.gson.*;
+import org.eclipse.paho.client.mqttv3.*;
+import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence;
 
-public class MqttBarcodeListener {
-    private static final Logger log = LoggerFactory.getLogger(MqttBarcodeListener.class);
-    private final BarcodeProcessor barcodeProcessor;
-    private final String host;
-    private final int port;
-    private final String username;
-    private final String password;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 
-    public MqttBarcodeListener(BarcodeProcessor barcodeProcessor,
-                               String host, int port,
-                               String username, String password) {
-        this.barcodeProcessor = barcodeProcessor;
-        this.host = host;
-        this.port = port;
-        this.username = username;
-        this.password = password;
+public final class MqttBarcodeListener {
+    private static final Gson JSON = new GsonBuilder().setStrictness(Strictness.STRICT).create();
+    private final BarcodeProcessor processor;
+
+    public MqttBarcodeListener(BarcodeProcessor processor) {
+        this.processor = processor;
     }
 
-    public void start() throws IOException, InterruptedException {
-        Process process = new ProcessBuilder(
-                "mosquitto_sub",
-                "-h", host,
-                "-p", String.valueOf(port),
-                "-u", username,
-                "-P", password,
-                "-t", "#",
-                "-v"
-        ).redirectError(ProcessBuilder.Redirect.INHERIT)
-                .start();
-
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
-            reader.lines().forEach(line -> {
-                int msgStart = line.indexOf("\"msg\":\"");
-                if (msgStart < 0) return;
-                msgStart += 7;
-                int msgEnd = line.indexOf("\"", msgStart);
-                if (msgEnd < 0) return;
-
-                String barcode = line.substring(msgStart, msgEnd);
-                log.debug("Received MQTT barcode");
-                barcodeProcessor.processInput(barcode);
-            });
-            int status = process.waitFor();
-            if (status != 0) {
-                throw new IOException("MQTT subscriber exited with status " + status);
+    static String barcode(String payload) {
+        String text = payload.strip();
+        if (text.startsWith("[") || text.startsWith("{") || text.startsWith("\"")) {
+            try {
+                JsonElement value = JSON.fromJson(text, JsonElement.class);
+                if (value.isJsonObject()) value = value.getAsJsonObject().get("msg");
+                if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()) return null;
+                text = value.getAsString().strip();
+            } catch (JsonParseException invalid) {
+                return null;
             }
-            log.warn("MQTT subscriber stopped");
-        } finally {
-            process.destroy();
+        }
+        return text.isEmpty() ? null : text;
+    }
+
+    void receive(String id, String payload) {
+        receive(id, payload, null);
+    }
+
+    void receive(String id, String payload, String principal) {
+        String code = barcode(payload);
+        if (code != null && id != null && !id.isBlank()) {
+            processor.process(new ScanEvent(id, code, Instant.now(), ScanEvent.Source.MQTT, principal));
+        } else {
+            org.slf4j.LoggerFactory.getLogger(MqttBarcodeListener.class).warn("Rejected malformed MQTT scan");
+        }
+    }
+
+    AutoCloseable subscribe(Config config) throws MqttException {
+        var client = new MqttClient("tcp://" + config.mqttHost() + ":" + config.mqttPort(),
+                MqttClient.generateClientId(), new MemoryPersistence());
+        var options = new MqttConnectOptions();
+        options.setUserName(config.mqttUsername());
+        options.setPassword(config.mqttPassword().toCharArray());
+        options.setAutomaticReconnect(true);
+        client.setCallback(new MqttCallbackExtended() {
+            public void connectComplete(boolean reconnect, String uri) {
+                if (!reconnect) return;
+                try {
+                    client.subscribe(config.topic(), 0);
+                } catch (MqttException e) {
+                    org.slf4j.LoggerFactory.getLogger(MqttBarcodeListener.class).error("MQTT resubscription failed", e);
+                }
+            }
+            public void connectionLost(Throwable cause) {
+                org.slf4j.LoggerFactory.getLogger(MqttBarcodeListener.class).warn("MQTT disconnected, reconnecting");
+            }
+            public void deliveryComplete(IMqttDeliveryToken token) {}
+            public void messageArrived(String topic, MqttMessage message) {
+                if (!message.isRetained()) receive(topic, new String(message.getPayload(), StandardCharsets.UTF_8));
+            }
+        });
+        AutoCloseable stop = () -> {
+            try {
+                if (client.isConnected()) client.disconnect();
+            } finally {
+                client.close(true);
+            }
+        };
+        try {
+            client.connect(options);
+            client.subscribe(config.topic(), 0);
+            return stop;
+        } catch (MqttException e) {
+            client.close(true);
+            throw e;
         }
     }
 }

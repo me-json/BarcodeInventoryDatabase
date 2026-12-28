@@ -1,54 +1,61 @@
+import java.util.HashMap;
+import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import java.sql.Connection;
-import java.sql.PreparedStatement;
 import java.sql.SQLException;
 
 public class BarcodeProcessor {
     private static final Logger log = LoggerFactory.getLogger(BarcodeProcessor.class);
 
-    private String currentContainer;
-    private Connection conn;
+    public enum Result { SELECTED, ASSIGNED, INVALID, NO_CONTAINER, WRITE_FAILED }
+    private record Station(ScanEvent.Source source, String id) {}
 
-    public BarcodeProcessor(Connection conn) {
-        this.conn = conn;
+    private final Map<Station, String> selections = new HashMap<>();
+    private final ScanHistory history;
+
+    private final Config.Prefixes prefixes;
+
+    public BarcodeProcessor(Connection conn, Config.Prefixes prefixes) {
+        this.prefixes = prefixes;
+        this.history = new ScanHistory(conn);
     }
 
-    public void processInput(String input) {
-        if (input == null || input.isBlank()) {
-            log.warn("Ignoring invalid barcode");
-            return;
+    private enum BarcodeType { CONTAINER, ITEM, INVALID }
+
+    private BarcodeType classifyBarcode(String barcode) {
+        if (barcode == null || barcode.isBlank() || barcode.length() > 50
+                || barcode.chars().anyMatch(Character::isISOControl)) {
+            return BarcodeType.INVALID;
         }
-        switch (input.charAt(0)) {
-            case 'C':
-                currentContainer = input;
-                log.info("Selected container {}", currentContainer);
-                break;
-            case 'I':
-                if(currentContainer != null) {
-                    moveItemToContainer(input, currentContainer);
-                }
-                else {
-                    log.warn("Item ignored because no container is selected");
-                }
-                break;
-            default:
-                log.warn("Ignoring invalid barcode");
-        }
+        if (barcode.startsWith(prefixes.container())) return BarcodeType.CONTAINER;
+        if (barcode.startsWith(prefixes.item())) return BarcodeType.ITEM;
+        return BarcodeType.INVALID;
     }
 
-    private void moveItemToContainer(String itemBarcode, String containerBarcode) {
-        try (PreparedStatement ps = conn.prepareStatement(InventoryQueries.MOVE_ITEM_TO_CONTAINER))
-        {
-            ps.setString(1, itemBarcode);
-            ps.setString(2, containerBarcode);
-            if (ps.executeUpdate() == 1) {
-                log.info("Assigned item {} to container {}", itemBarcode, containerBarcode);
-            } else {
-                log.warn("No assignment written for item {}", itemBarcode);
-            }
+    // Serialize selection changes and writes on the shared JDBC connection.
+    public synchronized Result process(ScanEvent event) {
+        String input = event.barcode();
+        Station id = new Station(event.source(), event.scannerId());
+        BarcodeType type = classifyBarcode(input);
+        if (type == BarcodeType.INVALID) {
+            log.warn("Invalid scan from {}", id);
+            return Result.INVALID;
+        }
+
+        String target = type == BarcodeType.CONTAINER ? input : selections.get(id);
+        try {
+            var action = history.record(event, type == BarcodeType.CONTAINER, target);
+            if (action == ScanHistory.Action.SELECTED) selections.put(id, input);
+            log.info("Scan {} barcode={} action={} container={}", id, input, action, target);
+            return switch (action) {
+                case SELECTED -> Result.SELECTED;
+                case NO_CONTAINER -> Result.NO_CONTAINER;
+                case ASSIGNED, MOVED, CONFIRMED -> Result.ASSIGNED;
+            };
         } catch (SQLException e) {
-            log.error("Assignment failed for item {} in container {}", itemBarcode, containerBarcode, e);
+            log.error("Scan write failed for {} barcode={}", id, input, e);
+            return Result.WRITE_FAILED;
         }
     }
 }
