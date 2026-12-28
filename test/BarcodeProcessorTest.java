@@ -252,4 +252,41 @@ class BarcodeProcessorTest {
             assertInventory(Map.of("I001", previous));
         }
     }
+
+    @Test
+    void upgradePreservesLegacyAssignmentsAndStartsHistoryAtFirstNewScan() throws SQLException {
+        try (var stmt = db.createStatement()) {
+            stmt.execute("DROP TABLE scan_history");
+            stmt.execute("DROP TABLE inventory");
+            // Freeze the pre-history schema from cfc068b independently of current DDL.
+            stmt.execute("""
+                    CREATE TABLE inventory (
+                        item_barcode VARCHAR(50) PRIMARY KEY,
+                        container_barcode VARCHAR(50),
+                        last_updated TIMESTAMP DEFAULT CURRENT_TIMESTAMP)
+                    """);
+            stmt.executeUpdate("INSERT INTO inventory VALUES ('I001','C001','2025-01-01 12:00:00')");
+            Database.initialize(db);
+            Database.initialize(db);
+            assertInventory(Map.of("I001", "C001"));
+            try (var row = stmt.executeQuery("SELECT last_updated FROM inventory")) {
+                org.junit.jupiter.api.Assertions.assertTrue(row.next());
+                assertEquals("2025-01-01 12:00:00", row.getString(1));
+            }
+            try (var rows = stmt.executeQuery("SELECT COUNT(*) FROM scan_history")) {
+                org.junit.jupiter.api.Assertions.assertTrue(rows.next());
+                assertEquals(0, rows.getInt(1));
+            }
+            scan("C002");
+            scan("I001");
+            assertInventory(Map.of("I001", "C002"));
+            try (var rows = stmt.executeQuery("SELECT * FROM scan_history WHERE barcode='I001'")) {
+                org.junit.jupiter.api.Assertions.assertTrue(rows.next());
+                assertEquals("MOVED", rows.getString("action"));
+                assertEquals("C001", rows.getString("previous_container"));
+                assertEquals("C002", rows.getString("new_container"));
+                org.junit.jupiter.api.Assertions.assertFalse(rows.next());
+            }
+        }
+    }
 }
