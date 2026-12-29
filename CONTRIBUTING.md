@@ -18,6 +18,8 @@ export TEST_POSTGRES_USERNAME=inventory_test
 mvn package
 ```
 
+For [schema changes](MIGRATIONS.md), append a numbered SQL file under `resources/db` and register it in Schema.FILES. Use simple transactional DDL with semicolons only as statement separators. Never edit released files. Test fresh setup, upgrade, retry and rollback on both engines.
+
 Check that `PostgresBarcodeProcessorTest` ran without skips. Each PostgreSQL test creates a unique schema and drops it after the test. SQLite uses temporary files for independent connections. Both suites also start from a frozen pre-history schema to verify existing timestamps, assignments and the first movement after upgrade. Both suites exercise committed writes, competing writers and rollback on history failure. Tests use separate settings from the application. Never point them at production.
 
 ## Continuous integration
@@ -30,3 +32,7 @@ The [workflow](.github/workflows/test.yml) runs `mvn verify` and checks the Sure
 - Keep local credentials, databases and generated artifacts out of Git.
 - Review the README, configuration examples, deployment guide and changelog for every change. Update the [decision notes](ARCHITECTURE.md) when a design choice changes and the [roadmap](ROADMAP.md) when a feature ships.
 - Test scanner and presentation changes separately against a local broker and a database copy. The Java suite does not exercise hardware or Datasette.
+
+Run the [isolated dashboard demo](README.md#try-the-dashboard) after packaging. Verify partial and exact searches, paging, history, export filters, live updates and narrow screens. Dashboard integration tests run against both database suites. The demo generator stays outside the application JAR.
+
+For analytics changes, check first entry, repeat entry, same-group moves, incomplete history and unavailable configuration. The demo loads analytics.example.yaml explicitly and never reads ANALYTICS_FILE.

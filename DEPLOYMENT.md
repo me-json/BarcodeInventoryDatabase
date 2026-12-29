@@ -45,22 +45,11 @@ This checkout has no published image workflow, Compose stack or HTTP health endp
 
 ## Database compatibility across releases
 
-| Writer | Database | Expected behavior |
-| --- | --- | --- |
-| Pre-history release | Original inventory table | Updates current assignments only |
-| History-aware release | Original inventory table | Adds history on startup and preserves existing assignments |
-| History-aware release | Upgraded database | Records recognized scans transactionally |
-| Pre-history release | Upgraded database | Can silently bypass history. Keep this combination offline. |
-
-The application has no schema-version gate. `CREATE TABLE IF NOT EXISTS` does not validate an existing table's columns or upgrade them. This matrix only covers the initial history change. It makes no compatibility promise for later schemas.
-
-Stop **all** writers, including replicas that may automatically restart. Save the database backup, application revision and configuration together. Upgrade one writer first while scans remain paused. Check the existing lookup and a controlled test assignment in both tables. Bring up the remaining writers on the same revision before resuming scans.
-
-If rollback is needed, pause again. Before any new writes, a matching pre-upgrade snapshot and binary can restore the original service. After new writes, preserve the upgraded database and reconcile them first. Reverting the binary alone leaves an audit gap. Rolling a database back independently may discard assignments.
+Follow the [database lifecycle and Ansible sequence](MIGRATIONS.md) before launching an upgrade. Stop all writers and verify storage first. Older releases can silently bypass history.
 
 ## Scan history upgrade
 
-Back up the database before upgrading. Startup adds `scan_history` and two indexes without rewriting existing assignments. Allow schema creation and ensure the writer can insert history and use the generated ID sequence. Upgrade all writers together to avoid history gaps. After rollback, older writers will not append scans.
+V1 requires an explicit migration to V2. Unversioned storage requires manual review. Grant the migration account DDL access and the writer permission to insert history and use the generated sequence.
 
 Include history in backups and database transfers. Preserve IDs and reset the destination sequence after importing explicit IDs. Review read access to the new table, especially through Datasette, because it includes scanner identifiers and account names. Plan retention and disk monitoring. No automatic deletion is configured.
 
@@ -70,3 +59,17 @@ Include history in backups and database transfers. Preserve IDs and reset the de
 - Pause scans and stop the old writer before taking the final consistent backup. Start one writer. Check broker connectivity, a known assignment and the existing lookup page. A running process alone does not prove scans are reaching storage.
 - Confirm a designated test scan appears in the lookup. Reselect the working container after restarting. The selection is held in memory.
 - If verification fails, pause writes, preserve any new records, restore the previous version and matching configuration, and verify the lookup again. Reconcile post-cutover changes before restoring older data. Never overwrite live data with a stale backup.
+
+## Dashboard
+
+The dashboard is disabled unless DASHBOARD_PORT is set. Use a distinct port from the HTTP scanner. DASHBOARD_BIND defaults to loopback. Set DASHBOARD_LOGO to an optional readable JPEG or PNG path. The listener has no login. Restrict network access and put TLS and any authentication at the reverse proxy. Never proxy scanner writes through this listener. The application still runs its usual schema gate even in dashboard-only mode.
+
+Serve at the origin root. Both / and /inventory accept the legacy sku search parameter. The dashboard ignores SQL parameters. Compare bookmarks, partial matches, CSOLD, exports and time zones on a database copy before switching DNS or proxy targets. Inventory timestamps without offsets are interpreted as UTC. Use UTC for PostgreSQL writer sessions and check historical values before cutover. Keep Datasette available for rollback.
+
+GET /api/inventory and GET /api/history return total, logo and rows. Both accept q for literal partial search, offset and limit (1–100, default 15). Inventory restricts numeric q to SKUs and accepts a case-insensitive full container_barcode or digits alone to match the numeric portion after CONTAINER_PREFIX regardless of zero padding. Both filters apply to exports. History accepts exact barcode and action. Set format to csv or json for the complete filtered result. CSV protects formula-like values with a leading apostrophe. JSON preserves original strings. Exports hold a read transaction until delivered. Monitor slow downloads on SQLite.
+
+### Analytics configuration
+
+Set ANALYTICS_FILE to a readable YAML file alongside DASHBOARD_PORT. Start from analytics.example.yaml and keep deployment-specific values outside the repository. For Ansible, template the file before starting the service, restart on change, and verify GET /api/analytics returns 200 if enabled. Missing configuration or enabled: false hides the tab. An unreadable or invalid file logs a warning and leaves scanning and ordinary lookup available. The analytics endpoint shares the dashboard access boundary.
+
+Use unique group names, reserve Ungrouped and list each barcode once. Quote numeric or boolean-looking identifiers as strings. The example labels are illustrative. Changing group definitions reinterprets old scans immediately after restart. Keep the previous YAML with the release configuration for reproducible reports.

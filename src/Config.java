@@ -29,11 +29,16 @@ public record Config(String dbUrl, String dbUsername, String dbPassword,
         return fromEnvironment(System.getenv());
     }
 
-    static Config fromEnvironment(Map<String, String> env) {
+    static String databaseUrl(Map<String, String> env) {
         String url = required(env, "DB_URL");
         if (!url.matches("jdbc:(sqlite|postgresql):\\S.*")) {
             throw new IllegalArgumentException("DB_URL must specify a SQLite or PostgreSQL JDBC database");
         }
+        return url;
+    }
+
+    static Config fromEnvironment(Map<String, String> env) {
+        String url = databaseUrl(env);
         // Preserve existing deployments which predate MQTT_MODE.
         String fallback = env.containsKey("MQTT_HOST") ? "external" : "disabled";
         Mode mode = Mode.valueOf(env.getOrDefault("MQTT_MODE", fallback).trim().toUpperCase(java.util.Locale.ROOT));

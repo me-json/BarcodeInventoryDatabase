@@ -2,7 +2,15 @@
 
 ## Unreleased
 
+- Added an optional read-only inventory dashboard with live activity, history, filtered exports and an isolated demo.
+
+- Added optional YAML-defined container groups and read-only analytics. No schema changes required for reporting.
+
+- Numeric inventory searches match only SKUs. Container filtering accepts numeric shortcuts and ignores case and surrounding whitespace.
+
 ### Upgrade requirements
+
+- Run [database preflight](MIGRATIONS.md) before startup. Added --db-status and --migrate. Existing unversioned databases now block startup.
 
 - Replace `INVENTORY_DB` with `DB_URL`. Prefix the existing SQLite path with `jdbc:sqlite:`. See [deployment](DEPLOYMENT.md).
 - Provide MQTT host, username and password through the environment. The external Mosquitto subscriber is still required.

@@ -49,8 +49,18 @@ Event IDs order changes to the same item. Concurrent transactions for different 
 
 ### Unified inventory dashboard
 
-The intended replacement for Datasette combines partial item and container search, current assignments, CSV/JSON export, item history and live station activity. Preserve the existing lookup URL and familiar search-first workflow. Read committed changes from all nodes so the dashboard works regardless of which node handled a scan. If live activity uses only local events, label its scope. Grafana remains for operations. Keep Datasette until lookup parity is verified.
+Dashboard serves packaged HTML, CSS and JavaScript on a separate GET-only listener. Each request uses an independent read-only transaction. The browser polls every three seconds for committed records across all writers sharing the database. Live activity shows the newest eight scans. The history view provides older records. The dashboard omits account principals. Scanner tokens stay on the separate ingestion service. Keep Datasette until lookup and export parity is verified. Grafana remains for operations.
 
 ### Extension points
 
-Adapters decode the payload. BarcodeProcessor.classifyBarcode validates length and control characters and classifies the code once as container, item or invalid. A future registry could replace that rule without changing the adapters. Config validates non-overlapping, case-sensitive prefixes at startup. Defaults preserve I/C and CSOLD. Consider alternate identification rules or a parent-container relationship only when needed. Startup only creates a missing table. Future changes require a tested migration. PostgreSQL enforces the 50-character barcode limit.
+Adapters decode the payload. BarcodeProcessor.classifyBarcode validates length and control characters and classifies the code once as container, item or invalid. A future registry could replace that rule without changing the adapters. Config validates non-overlapping, case-sensitive prefixes at startup. Defaults preserve I/C and CSOLD. Consider alternate identification rules or a parent-container relationship only when needed. Before inputs open, Schema checks the migration ledger and initializes empty storage. Existing databases require the current version. See [database lifecycle](MIGRATIONS.md). PostgreSQL enforces the 50-character barcode limit.
+
+### Optional analytics
+
+Analytics reads exact, case-sensitive container groups from YAML once at startup. Groups never influence barcode classification, assignments or the schema. Labels reinterpret all retained history on restart. The dashboard computes a report on demand using a read-only transaction on either database. GET /api/analytics returns 404 when disabled. No scheduled jobs, arbitrary SQL or reporting tables are involved.
+
+- Occupancy counts current rows. Unlisted containers fall under Ungrouped. Age measures time since the first observed ASSIGNED for items currently outside outcome groups, including returned items. Missing or future assignments count as Unknown.
+- Transitions count MOVED events between different groups, including re-entry. Confirmations and moves within one group do not count. The transport chart includes every recorded event.
+- Each outcome counts an item once, on its first observed move into the group from another group. Direct initial assignments to outcomes affect occupancy only. Monthly counts use UTC. Durations require an earlier recorded assignment and nonnegative elapsed time. An imported item with no known start may contribute to volume but cannot contribute to duration.
+- The box spans the 25th to 75th percentile with a median line and min/max whiskers. Quartiles interpolate between sorted values at (n − 1) × percentile. Outliers are retained. Durations use elapsed 24-hour days.
+- Each refresh reads full history in event ID order and holds per-item statistics in memory. Measure performance before deploying against large datasets.

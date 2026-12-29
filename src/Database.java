@@ -7,12 +7,20 @@ public final class Database {
     private Database() {}
 
     public static Connection connect(Config config) throws SQLException {
+        return connect(config.dbUrl(), config.dbUsername(), config.dbPassword(), false);
+    }
+
+    static Connection connect(String url, String user, String password, boolean inspect) throws SQLException {
         Properties credentials = new Properties();
-        if (config.dbUrl().startsWith("jdbc:postgresql:")) {
-            if (config.dbUsername() != null) credentials.setProperty("user", config.dbUsername());
-            if (config.dbPassword() != null) credentials.setProperty("password", config.dbPassword());
+        if (url.startsWith("jdbc:postgresql:")) {
+            if (user != null) credentials.setProperty("user", user);
+            if (password != null) credentials.setProperty("password", password);
+        } else if (inspect) {
+            var sqlite = new org.sqlite.SQLiteConfig();
+            sqlite.setReadOnly(true);
+            credentials = sqlite.toProperties();
         }
-        return DriverManager.getConnection(config.dbUrl(), credentials);
+        return DriverManager.getConnection(url, credentials);
     }
 
     static boolean postgres(Connection connection) throws SQLException {
@@ -20,12 +28,9 @@ public final class Database {
     }
 
     public static void initialize(Connection connection) throws SQLException {
-        try (var statement = connection.createStatement()) {
-            statement.execute(InventoryQueries.CREATE_TABLE);
-            String id = postgres(connection) ? "BIGINT GENERATED ALWAYS AS IDENTITY" : "INTEGER";
-            statement.execute(InventoryQueries.CREATE_HISTORY.formatted(id));
-            statement.execute("CREATE INDEX IF NOT EXISTS scan_history_barcode ON scan_history(barcode, event_id)");
-            statement.execute("CREATE INDEX IF NOT EXISTS scan_history_station ON scan_history(transport, scanner_id, event_id)");
+        var result = Schema.run(connection, Schema.Operation.START);
+        if (result.state() != Schema.State.CURRENT) {
+            throw new SQLException("Schema " + result.state() + ". Run --db-status and consult MIGRATIONS.md");
         }
     }
 }

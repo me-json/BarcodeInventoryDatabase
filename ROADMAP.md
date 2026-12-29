@@ -12,11 +12,21 @@ The garage workflow is the baseline. Select a container, scan items, then find t
 | 7 | Embedded and external MQTT with JSON and plain text | Tested locally, physical scanner verification pending |
 | 8 | Serial and HTTP scan inputs | Implemented locally, virtual serial port tested |
 | 8.5 | Transactional scan history on SQLite and PostgreSQL | Tested locally |
-| 9 | Unified dashboard with search, movement history, exports and live activity | Next |
-| 10 | Versioned Docker images and GHCR publication | Planned |
+| 8.75 | Version checks and explicit migrations | Tested locally on both engines |
+| 9 | Unified dashboard with search, movement history, exports and live activity | Implemented locally, production parity pending |
+| 9.5 | Optional YAML container groups and outcome analytics | Local implementation, business validation pending |
+| 10 | Versioned Docker images and GHCR publication | Next |
 | 11 | Ansible deployment and rollback | Planned |
 
 Keep Datasette until the unified dashboard passes lookup and export checks. Use [scan history](ARCHITECTURE.md#investigation-and-history) to distinguish confirmations from moves.
+
+## Future administrative operations
+
+Phase 9 stays read-only. A future deployment could explicitly enable an administrative interface for authenticated administrators. Everyday scanning would stay unchanged.
+
+- Allow manual item moves, bulk moves and corrections. Apply the same inventory rules as scanner moves and record each affected item, previous and new container, administrator, time and source in the audit history.
+- Allow administrators to rename a container's display label while preserving its physical barcode. Record label changes separately from item moves.
+- Preserve original scan records when correcting mistakes. Keep history deletion out of the web interface.
 
 ## Future barcode support
 
@@ -36,9 +46,13 @@ A registry of container codes remains a future option. In registry mode, define 
 - **Dashboard** — preserve partial search, lookup links and exports. Check live scans from separate stations, distinguish repeated scans from moves and compare the results against Datasette.
 - **Release** — build a versioned image, test it with a database copy and the existing Datasette metadata and static assets, and rehearse rollback before cutover.
 
-## Before the next schema change
+## Deployment safeguards
 
-Introduce numbered migrations, record the applied database version and refuse incompatible writers before accepting scans. Test upgrades from each supported version and rehearse recovery on a copy. Older binaries without a version check still require deployment controls.
+Follow the [migration contract](MIGRATIONS.md) during release rehearsals and Ansible upgrades. Test rollback with a database copy.
+
+## Optional scanner identity
+
+Evaluate opt-in external MQTT identity from a payload id for shared topics. Treat it as self-reported. External mode currently uses the topic.
 
 ## PostgreSQL migration
 

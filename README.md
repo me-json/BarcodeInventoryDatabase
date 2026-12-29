@@ -14,6 +14,23 @@ mvn clean package
 
 Maven compiles the Java files directly under `src/` and bundles the dependencies into `target/waterfront-inventory-1.0-SNAPSHOT.jar`. The Shade plugin sets the entry point to `Main`.
 
+## Try the dashboard
+
+With a JDK installed, run these commands from the repository root.
+
+```sh
+mvn package
+sh demo/run.sh 8099
+```
+
+Open [the local demo](http://127.0.0.1:8099/). Digits alone search SKU substrings. Text such as c021 searches both columns. The container field accepts 21, 021 or c021 for C021 and narrows the SKU results. Search for 93, open I000093 and compare the move with the confirmation. Try CSOLD or filter scan history by action. Export downloads every matching row. The demo creates a fresh temporary SQLite file, starts with 1,250 synthetic items and simulates one scan every seven seconds. It ignores production configuration. Stop with Ctrl+C. An optional second argument supplies a local JPEG or PNG logo.
+
+For the regular service, set DASHBOARD_PORT to enable the read-only interface. DASHBOARD_BIND defaults to 127.0.0.1. DASHBOARD_LOGO optionally points to a JPEG or PNG. See [deployment guidance](DEPLOYMENT.md#dashboard) before exposing the port.
+
+## Optional analytics
+
+Open Analytics in the demo for a snapshot of occupancy, inventory age, scan volume, transitions and time to each configured outcome. Click Refresh to recalculate. The sample uses storage, sales, returns and disposal. Copy [analytics.example.yaml](analytics.example.yaml), edit groups and point ANALYTICS_FILE at your copy to enable reports on a regular dashboard. See [metric definitions](ARCHITECTURE.md#optional-analytics) and [deployment](DEPLOYMENT.md#analytics-configuration).
+
 ## Tests
 
 [Inventory tests](.github/workflows/test.yml) runs Maven verification on pushes and pull requests using Java 17, SQLite and a temporary PostgreSQL 17 service. CI does not deploy the application.
@@ -40,7 +57,7 @@ DB_USERNAME=inventory
 DB_PASSWORD=replace-with-local-password
 ```
 
-The app creates missing inventory and scan history tables. Switching URLs does **not** transfer records. The current Datasette deployment reads the SQLite file directly. Keep production on SQLite until the data and lookup page can move together.
+Startup initializes empty storage only. Before upgrading, follow the [database lifecycle guide](MIGRATIONS.md). Unversioned databases require manual review. Switching URLs does **not** transfer records. The current Datasette deployment reads the SQLite file directly. Keep production on SQLite until the data and lookup page can move together.
 
 ## Run locally
 
@@ -61,7 +78,7 @@ java -jar target/waterfront-inventory-1.0-SNAPSHOT.jar
 | --- | --- | --- |
 | embedded | Publisher client ID | `MQTT_BIND` defaults to loopback. Use stable, unique client IDs. |
 | external | Exact published topic | Set `MQTT_HOST` and the subscriber login. Each scanner needs its own topic for independent selection. |
-| disabled | None | Run other configured inputs. With no inputs, initialize the database and exit. |
+| disabled | None | Run other configured inputs. With no inputs or dashboard, initialize the database and exit. |
 
 Without a mode, an existing `MQTT_HOST` selects external mode for compatibility. Otherwise MQTT stays disabled. The port defaults to 1883. Set `MQTT_TOPIC` to a dedicated scan topic or filter. The compatibility default is `#`, which accepts every matching scan-like message on the broker.
 
@@ -153,9 +170,12 @@ To see only transfers, add `AND action = 'MOVED'` before `ORDER BY`. For all sca
 
 ## Source guide
 
+- `Dashboard.java` serves the read-only API and the browser files in `resources/web`.
+
 - `Config.java` validates environment settings.
 - `Main.java` manages the connection lifetime and starts the MQTT listener.
-- `Database.java` connects through JDBC and initializes both tables.
+- `Database.java` connects through JDBC.
+- `Schema.java` checks compatibility and applies numbered SQL files from `resources/db`.
 - `ScanHistory.java` commits inventory changes and scan outcomes together.
 - `InputConfig.java` configures optional HTTP and serial inputs.
 - `ScanHttpServer.java` authenticates scan requests.
@@ -163,4 +183,4 @@ To see only transfers, add `AND action = 'MOVED'` before `ORDER BY`. For all sca
 - `InventoryBroker.java` hosts embedded MQTT and authenticates clients.
 - `MqttBarcodeListener.java` subscribes externally and normalizes both modes into `ScanEvent.java`.
 - `BarcodeProcessor.java` tracks the selected container and handles scans.
-- `InventoryQueries.java` defines the schema and SQL statements.
+- `InventoryQueries.java` defines inventory and history queries.

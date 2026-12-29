@@ -1,6 +1,7 @@
 import org.junit.jupiter.api.*;
 import java.sql.*;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -191,17 +192,20 @@ class BarcodeProcessorTest {
         scan("I001");
         scan("C002");
         try (var stmt = db.createStatement()) {
-            stmt.execute("DROP TABLE scan_history");
+            stmt.execute("ALTER TABLE scan_history RENAME TO hidden_history");
         }
         for (String code : new String[]{"I001", "I002", "C003"}) {
             assertEquals(BarcodeProcessor.Result.WRITE_FAILED,
                     scanner.process(new ScanEvent("garage", code, java.time.Instant.now())));
         }
         assertInventory(Map.of("I001", "C001"));
+        try (var stmt = db.createStatement()) {
+            stmt.execute("ALTER TABLE hidden_history RENAME TO scan_history");
+        }
         Database.initialize(db);
         scan("I001");
         assertInventory(Map.of("I001", "C002"));
-        try (var stmt = db.createStatement(); var row = stmt.executeQuery("SELECT * FROM scan_history")) {
+        try (var stmt = db.createStatement(); var row = stmt.executeQuery("SELECT * FROM scan_history WHERE action='MOVED'")) {
             org.junit.jupiter.api.Assertions.assertTrue(row.next());
             assertEquals("C001", row.getString("previous_container"));
             assertEquals("MOVED", row.getString("action"));
@@ -257,6 +261,7 @@ class BarcodeProcessorTest {
     void upgradePreservesLegacyAssignmentsAndStartsHistoryAtFirstNewScan() throws SQLException {
         try (var stmt = db.createStatement()) {
             stmt.execute("DROP TABLE scan_history");
+            stmt.execute("DELETE FROM schema_migrations WHERE version=2");
             stmt.execute("DROP TABLE inventory");
             // Freeze the pre-history schema from cfc068b independently of current DDL.
             stmt.execute("""
@@ -266,7 +271,9 @@ class BarcodeProcessorTest {
                         last_updated TIMESTAMP DEFAULT CURRENT_TIMESTAMP)
                     """);
             stmt.executeUpdate("INSERT INTO inventory VALUES ('I001','C001','2025-01-01 12:00:00')");
-            Database.initialize(db);
+            assertEquals(Schema.State.OUTDATED, Schema.run(db, Schema.Operation.STATUS).state());
+            org.junit.jupiter.api.Assertions.assertThrows(SQLException.class, () -> Database.initialize(db));
+            assertEquals(Schema.State.CURRENT, Schema.run(db, Schema.Operation.MIGRATE).state());
             Database.initialize(db);
             assertInventory(Map.of("I001", "C001"));
             try (var row = stmt.executeQuery("SELECT last_updated FROM inventory")) {
@@ -288,5 +295,173 @@ class BarcodeProcessorTest {
                 org.junit.jupiter.api.Assertions.assertFalse(rows.next());
             }
         }
+    }
+
+    @Test
+    void refusesUnversionedAndFutureDatabases() throws SQLException {
+        try (var stmt = db.createStatement()) {
+            stmt.execute("INSERT INTO schema_migrations(version,filename,checksum) VALUES(3,'future','unknown')");
+            assertEquals(Schema.State.NEWER, Schema.run(db, Schema.Operation.MIGRATE).state());
+            org.junit.jupiter.api.Assertions.assertThrows(SQLException.class, () -> Database.initialize(db));
+            stmt.execute("DROP TABLE schema_migrations");
+            assertEquals(Schema.State.UNVERSIONED, Schema.run(db, Schema.Operation.MIGRATE).state());
+            org.junit.jupiter.api.Assertions.assertThrows(SQLException.class, () -> Database.initialize(db));
+        }
+    }
+
+    @Test
+    void rejectsDamagedLedgerAndSchemaDrift() throws SQLException {
+        try (var stmt = db.createStatement()) {
+            stmt.execute("ALTER TABLE inventory ADD COLUMN unexpected INTEGER");
+            assertEquals(Schema.State.INVALID, Schema.run(db, Schema.Operation.STATUS).state());
+            stmt.execute("UPDATE schema_migrations SET checksum='changed' WHERE version=1");
+            assertEquals(0, Schema.run(db, Schema.Operation.MIGRATE).version());
+        }
+    }
+
+    @Test
+    void migrationFailureRollsBackDdlAndCanBeRetried() throws SQLException {
+        try (var stmt = db.createStatement()) {
+            stmt.execute("DROP TABLE scan_history");
+            stmt.execute("DELETE FROM schema_migrations WHERE version=2");
+            stmt.execute("CREATE INDEX scan_history_station ON inventory(container_barcode)");
+            org.junit.jupiter.api.Assertions.assertThrows(SQLException.class,
+                    () -> Schema.run(db, Schema.Operation.MIGRATE));
+            assertEquals(Schema.State.OUTDATED, Schema.run(db, Schema.Operation.STATUS).state());
+            stmt.execute("DROP INDEX scan_history_station");
+            assertEquals(Schema.State.CURRENT, Schema.run(db, Schema.Operation.MIGRATE).state());
+            assertEquals(Schema.State.CURRENT, Schema.run(db, Schema.Operation.MIGRATE).state());
+        }
+    }
+
+    @Test
+    void simultaneousMigratorsApplyEachVersionOnce() throws Exception {
+        try (var stmt = db.createStatement(); var other = Database.connect(databaseConfig())) {
+            stmt.execute("DROP TABLE scan_history");
+            stmt.execute("DELETE FROM schema_migrations WHERE version=2");
+            if (schema != null) {
+                try (var setup = other.createStatement()) {
+                    setup.execute("SET search_path TO " + schema);
+                }
+            }
+            var barrier = new java.util.concurrent.CyclicBarrier(2);
+            var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+            try {
+                var first = pool.submit(() -> {
+                    barrier.await();
+                    return Schema.run(db, Schema.Operation.MIGRATE);
+                });
+                var second = pool.submit(() -> {
+                    barrier.await();
+                    return Schema.run(other, Schema.Operation.MIGRATE);
+                });
+                assertEquals(Schema.State.CURRENT, first.get(15, java.util.concurrent.TimeUnit.SECONDS).state());
+                assertEquals(Schema.State.CURRENT, second.get(15, java.util.concurrent.TimeUnit.SECONDS).state());
+            } finally {
+                pool.shutdownNow();
+            }
+            stmt.execute("DROP INDEX scan_history_station");
+            assertEquals(Schema.State.INVALID, Schema.run(db, Schema.Operation.STATUS).state());
+        }
+    }
+    @Test
+    void dashboardReadsCommittedScansAndRejectsWrites() throws Exception {
+        var cfg = databaseConfig();
+        if (schema != null) {
+            String url = cfg.dbUrl() + (cfg.dbUrl().contains("?") ? "&" : "?") + "currentSchema=" + schema;
+            cfg = new Config(url, cfg.dbUsername(), cfg.dbPassword(), null, 0, null, null,
+                    Config.Mode.DISABLED, null, Map.of(), Config.Prefixes.DEFAULT);
+        }
+        try (var web = new Dashboard(cfg,"127.0.0.1",0,null)) {
+            var http = java.net.http.HttpClient.newHttpClient();
+            String base = "http://127.0.0.1:" + web.port();
+            class Client {
+                java.net.http.HttpResponse<String> get(String path) throws Exception {
+                    return http.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(base+path)).build(),
+                            java.net.http.HttpResponse.BodyHandlers.ofString());
+                }
+                com.google.gson.JsonObject page(String path) throws Exception {
+                    var response = get(path);
+                    assertEquals(200,response.statusCode());
+                    return com.google.gson.JsonParser.parseString(response.body()).getAsJsonObject();
+                }
+            }
+            var client = new Client();
+            assertEquals(200,client.get("/inventory?sku=93").statusCode());
+            assertEquals(200,client.get("/reports.js").statusCode());
+            assertEquals(0,client.page("/api/inventory").get("total").getAsInt());
+            scan("C001"); scan("I093"); scan("I193"); scan("C002"); scan("I093"); scan("I093");
+            var page = client.page("/api/inventory?q=93&limit=1&offset=1");
+            assertEquals(2,page.get("total").getAsInt());
+            assertEquals("I193",page.getAsJsonArray("rows").get(0).getAsJsonObject().get("item_barcode").getAsString());
+            assertEquals(0,client.page("/api/inventory?q=%25").get("total").getAsInt());
+            assertEquals(1,client.page("/api/history?barcode=I093&action=MOVED").get("total").getAsInt());
+            assertEquals(3,com.google.gson.JsonParser.parseString(client.get("/api/history?barcode=I093&format=json").body()).getAsJsonArray().size());
+            assertEquals(2,client.get("/api/inventory?container_barcode=C002&format=csv").body().lines().count());
+            scan("C021"); scan("I000001"); scan("C022"); scan("I000021");
+            var matches = client.page("/api/inventory?q=21");
+            assertEquals(1,matches.get("total").getAsInt());
+            assertEquals("I000021",matches.getAsJsonArray("rows").get(0).getAsJsonObject().get("item_barcode").getAsString());
+            assertEquals(1,client.page("/api/inventory?container_barcode=%20c021%20").get("total").getAsInt());
+            assertEquals(1,client.page("/api/inventory?q=c021").get("total").getAsInt());
+            assertEquals(0,client.page("/api/inventory?q=21&container_barcode=c021").get("total").getAsInt());
+            assertEquals(2,client.get("/api/inventory?q=21&format=csv").body().lines().count());
+            scan("C121"); scan("I000002"); scan("C210"); scan("I000003");
+            for (String query : List.of("21","021","c021","C021")) {
+                String path = "/api/inventory?container_barcode=" + query;
+                assertEquals(1,client.page(path).get("total").getAsInt());
+                Assertions.assertTrue(client.get(path+"&format=csv").body().contains("\"I000001\",\"C021\""));
+            }
+            assertEquals(0,client.page("/api/inventory?q=21&container_barcode=21").get("total").getAsInt());
+            assertEquals(400,client.get("/api/history?limit=-1").statusCode());
+            assertEquals(404,client.get("/api/analytics").statusCode());
+            assertEquals(404,client.get("/api/scans").statusCode());
+            assertEquals(405,http.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(base+"/api/inventory"))
+                    .POST(java.net.http.HttpRequest.BodyPublishers.noBody()).build(),
+                    java.net.http.HttpResponse.BodyHandlers.discarding()).statusCode());
+            assertEquals("\"'=1\"",Dashboard.csvCell("=1"));
+        }
+    }
+
+    @Test
+    void analyticsSeparatesFirstOutcomesFromRepeatMoves() throws Exception {
+        var config = Analytics.parse(new java.io.StringReader("""
+                analytics:
+                  enabled: true
+                  container_groups:
+                    - name: Done
+                      containers: [C9, C10]
+                      outcome: true
+                """));
+        var start = java.time.Instant.parse("2026-01-01T00:00:00Z");
+        String[] codes = {"C1","I1","C9","I1","I1","C10","I1","C2","I1","C9","I1","C3","I2"};
+        for (int i=0;i<codes.length;i++)
+            scanner.process(new ScanEvent("desk", codes[i], start.plusSeconds(i*86400L)));
+        var result = config.report(db,start.plusSeconds(20*86400L));
+        var done = result.outcomes().get(0);
+        assertEquals(1,done.entries());
+        assertEquals(1,done.timed());
+        assertEquals(2.0,done.summary().get(2));
+        assertEquals(2,result.transitions().get(0).get("count"));
+        assertEquals(1,result.occupancy().get("Ungrouped"));
+        assertEquals(1,result.age().get("0–29 days"));
+        assertEquals(codes.length,result.scans().get("MQTT"));
+    }
+
+    @Test
+    void invalidAnalyticsDoesNotDisableScanning() throws Exception {
+        var file = directory.resolve("invalid.yaml");
+        java.nio.file.Files.writeString(file,"""
+                analytics:
+                  enabled: true
+                  container_groups:
+                    - {name: One, containers: [C1]}
+                    - {name: Two, containers: [C1]}
+                """);
+        Assertions.assertNull(Analytics.load(file.toString()));
+        Assertions.assertNull(Analytics.load(null));
+        Assertions.assertNull(Analytics.parse(new java.io.StringReader("analytics: {enabled: false}")));
+        scan("C1"); scan("I1");
+        assertInventory(Map.of("I1","C1"));
     }
 }

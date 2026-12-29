@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Waterfront Inventory</title><link rel="stylesheet" href="/style.css"><script defer src="/reports.js"></script><script defer src="/app.js"></script>
+</head>
+<body>
+<header><div class="wrap top">
+<strong><svg width="36" height="34" viewBox="0 0 36 34" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"><path d="M3 10Q10 4 18 10T33 10M3 17Q10 11 18 17T33 17M3 24Q10 18 18 24T33 24"/></svg>Waterfront</strong>
+<nav><button id="inventory">Inventory</button><button id="history">Scan history</button><button hidden id="analytics">Analytics</button></nav>
+<span id="status" role="status">Connecting</span><img hidden id="logo" alt="Waterfront mascot">
+</div></header>
+<main class="wrap">
+<div class="heading"><h1 id="title">Inventory</h1><span id="count"></span>
+<details><summary><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>Export⌄</summary>
+<div class="menu"><a id="csv">Download CSV</a><a id="json">Download JSON</a></div></details></div>
+<section hidden id="reports">
+<div class="reportbar"><span id="asof"></span><button id="reload">Refresh</button></div>
+<div id="charts"></div></section>
+<div class="layout">
+<section class="panel">
+<div class="tools">
+<label class="search"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input type="search" aria-label="Search" id="search" placeholder="Search SKU or container"></label>
+<input type="search" id="container" placeholder="Container or #" aria-label="Exact container">
+<select hidden id="action" aria-label="Filter action"><option value="">All actions</option><option value="MOVED">Moved</option><option value="ASSIGNED">Assigned</option><option value="CONFIRMED">Confirmed</option><option value="SELECTED">Selected</option><option value="NO_CONTAINER">No container</option></select>
+</div>
+<div id="results"></div>
+<footer><span id="range"></span><button id="prev">Previous</button><button id="next">Next</button></footer>
+</section>
+<aside class="panel"><div class="asidehead"><h2>Live activity</h2><i></i></div>
+<div id="live"></div><button class="link" id="full">View scan history →</button></aside>
+</div>
+</main>
+<dialog><button id="close" aria-label="Close">×</button><small>ITEM HISTORY</small><h2 id="sku"></h2><div id="timeline"></div><button class="link" id="newer">Newer scans</button><button class="link" id="more">Older scans</button></dialog>
+</body></html>
