@@ -64,3 +64,7 @@ Analytics reads exact, case-sensitive container groups from YAML once at startup
 - Each outcome counts an item once, on its first observed move into the group from another group. Direct initial assignments to outcomes affect occupancy only. Monthly counts use UTC. Durations require an earlier recorded assignment and nonnegative elapsed time. An imported item with no known start may contribute to volume but cannot contribute to duration.
 - The box spans the 25th to 75th percentile with a median line and min/max whiskers. Quartiles interpolate between sorted values at (n − 1) × percentile. Outliers are retained. Durations use elapsed 24-hour days.
 - Each refresh reads full history in event ID order and holds per-item statistics in memory. Measure performance before deploying against large datasets.
+
+### Container boundary
+
+The build stage compiles the shaded JAR. The runtime runs Java 17 as UID 10001 with external storage and configuration. Compose publishes dashboard access on loopback by default. MQTT, HTTP input and serial are optional. The deployment repository owns host networking, TLS, secret material, backup scheduling and orchestration. Releases select tested native images by digest.

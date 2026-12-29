@@ -36,3 +36,9 @@ The [workflow](.github/workflows/test.yml) runs `mvn verify` and checks the Sure
 Run the [isolated dashboard demo](README.md#try-the-dashboard) after packaging. Verify partial and exact searches, paging, history, export filters, live updates and narrow screens. Dashboard integration tests run against both database suites. The demo generator stays outside the application JAR.
 
 For analytics changes, check first entry, repeat entry, same-group moves, incomplete history and unavailable configuration. The demo loads analytics.example.yaml explicitly and never reads ANALYTICS_FILE.
+
+## Container verification and release
+
+Run `docker build -t waterfront:candidate .` then `bash scripts/smoke.sh waterfront:candidate`. Requires Docker Compose 2.30+, Python 3 and curl. The test uses a separate project, synthetic SQLite, loopback ports and a temporary volume. It verifies health, HTTP writes, persistence, analytics, schema upgrade and backup restoration.
+
+For an approved release, push a new annotated vMAJOR.MINOR.PATCH tag on the reviewed main revision. Never move a release tag. CI runs the JDK suite and native amd64 and arm64 smoke tests. Only a successful tagged build can publish the tested images. The publish job records the multi-platform digest. Verify the manifest and pull access before handing off. No job deploys to a host.

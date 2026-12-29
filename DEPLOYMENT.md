@@ -33,15 +33,56 @@ Embedded MQTT uses plain TCP. Bind to a trusted interface and restrict network a
 
 Run `java -jar target/waterfront-inventory-1.0-SNAPSHOT.jar` from the build directory. For upgrades from the old SQLite launcher, replace `INVENTORY_DB` with `DB_URL` pointing to the same file. Verify it exists before startup. An incorrect path can create an empty database. Switching database engines requires a separate data migration.
 
-## Proposed container release and Ansible workflow
+## Container deployment
 
-This checkout has no published image workflow, Compose stack or HTTP health endpoint yet. The following is the deployment plan.
+Use Compose v2.30+ and Linux amd64 or arm64. Release v1.0.0 maps to ghcr.io/me-json/waterfront-inventory:1.0.0. For deployments pin the multi-platform digest from the successful publish job summary. If GHCR requires login, provision read-only package access through the deployment credential store. Verify the pull before stopping writers.
 
-1. Confirm the [CI workflow](.github/workflows/test.yml) passed for the revision. It tests and packages the JAR without publishing or deploying it.
-2. On a release tag, verify that revision before publishing a versioned image. Include all runtime dependencies. Keep site configuration and live data outside the image.
-3. In the deployment repository, pin the image version or digest. Provision registry access if private. Define the persistent mount, runtime ownership and environment using the site's secret manager. With a pull-if-missing policy, use a new tag or digest for each release.
-4. Have Ansible verify mounts, create writable directories, copy Compose files, render a restricted environment file and reconcile the stack. Explicitly pass settings to the service using Compose `env_file` or `environment`.
-5. Run the playbook again without changes. Verify the same image remains running, settings persist and inventory is intact. No interactive setup inside a container should be needed.
+Keep compose.yaml, a config directory, runtime.env (0600) and a non-secret deploy.env in a stable project directory. Render runtime.env from Ansible Vault using runtime.env.example as a starting point. Raw env_file values must be unquoted single lines. Do not print resolved Compose environments. Environment variables are visible to Docker administrators. Keep config files readable by UID 10001. Recreate the container after configuration changes.
+
+Example deploy.env (substitute the actual digest)
+
+```dotenv
+WATERFRONT_IMAGE=ghcr.io/me-json/waterfront-inventory@sha256:<digest>
+DASHBOARD_ADDRESS=127.0.0.1
+DASHBOARD_HOST_PORT=8099
+```
+
+Use the same project name, file set and env file for all operations. The service is inventory. New installs use the persistent inventory-data volume by default. Never run down -v on a deployed project. For a migrated SQLite database, mount the entire local database directory, including sidecars. Use an override such as site.yaml and include it on every command. Provision the directory and database for UID/GID 10001 before startup. Verify the expected filesystem is actually mounted.
+
+```yaml
+services:
+  inventory:
+    volumes:
+      - type: bind
+        source: /srv/waterfront/data
+        target: /data
+        bind:
+          create_host_path: false
+    # Only for embedded MQTT. Replace the host address with the scanner-facing IP.
+    ports:
+      - "192.0.2.10:1883:1883"
+```
+
+Set DB_URL=jdbc:sqlite:/data/inventory.db. For embedded MQTT set MQTT_MODE=embedded, MQTT_BIND=0.0.0.0, MQTT_PORT=1883 and the actual topic and accounts in runtime.env. For external mode omit the inbound port and configure the existing broker hostname and subscription instead. For HTTP add a distinct port mapping and set HTTP_BIND=0.0.0.0, HTTP_PORT and tokens. For serial map the device under devices, add its numeric group under group_add and set SERIAL_PORT to the container path. For PostgreSQL use a reachable JDBC URL and credentials. Never share SQLite across machines.
+
+### Deployment sequence for automation
+
+```sh
+dc() { docker compose -p waterfront --env-file deploy.env -f compose.yaml -f site.yaml "$@"; }
+dc config --quiet
+dc pull inventory
+dc run --rm -T inventory --db-status
+```
+
+Omit -f site.yaml only when no overrides are used. For existing systems follow [migration exit codes](MIGRATIONS.md) and stop on any unexpected state. A missing SQLite file returns 1. Do not launch an existing deployment on missing storage. For explicitly fresh storage only, startup initializes the database.
+
+1. Pause all scanning and stop writers. Save the old binary, configuration and a consistent database backup. Verify SQLite integrity on the copy. For the original inventory-only SQLite database, obtain the external baseline_legacy_inventory.sql from the operator. Run sqlite3 /path/to/working-copy.db < baseline_legacy_inventory.sql on the copy once. Require OUTDATED version 1 on the mounted working copy. No baseline is needed for versioned databases.
+2. Only for approved OUTDATED upgrades, run `dc run --rm -T inventory --migrate`. Require status CURRENT version 2 and compare every item, container and timestamp with the backup. Keep migration separate from routine Ansible convergence.
+3. Run `dc up -d --wait --wait-timeout 120`. Require healthy, confirm the pinned digest and verify /api/inventory?limit=1 through the intended route. Check /api/analytics if configured. Verify partial SKU, container and export results. Re-run reconciliation without changing the project name or recreating unchanged services.
+4. Route scanner traffic and dashboard DNS only at approved cutover. Test a controlled container selection, assignment and move with the physical scanner. Verify scanner identity and history. Resume normal use after checks pass.
+5. To roll back, pause inputs, stop the new writer and preserve its data. Reconcile any new writes before restoring the matching backup and previous configuration and binary. Never downgrade by editing the ledger. Keep prior image digests.
+
+The image health probe runs read-only schema status and checks the dashboard API plus configured embedded MQTT and HTTP listening sockets. It does not verify external broker connectivity, hardware, credentials or end-to-end delivery. Docker marks failures unhealthy. A restart policy alone does not repair unhealthy processes. Collect stdout and stderr through the host log driver. The writable executable tmpfs is needed for native JDBC and serial libraries.
 
 ## Database compatibility across releases
 

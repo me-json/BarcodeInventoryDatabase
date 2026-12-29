@@ -1,0 +1,11 @@
+**
+!pom.xml
+!src/
+!src/*.java
+!resources/
+!resources/db/
+!resources/db/*.sql
+!resources/web/
+!resources/web/*.html
+!resources/web/*.css
+!resources/web/*.js

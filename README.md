@@ -4,6 +4,16 @@ Waterfront Inventory records which container holds each item. The Java app accep
 
 [Roadmap](ROADMAP.md) · [Architecture and decisions](ARCHITECTURE.md) · [Development and tests](CONTRIBUTING.md) · [Deployment](DEPLOYMENT.md) · [Changelog](CHANGELOG.md)
 
+## Docker quick start
+
+For a new, empty installation with Docker Compose 2.30+ run from this checkout
+
+```sh
+docker compose --env-file /dev/null up -d --wait
+```
+
+Open [Inventory](http://127.0.0.1:8099). Scanners start disabled. The container stores SQLite in a persistent named volume. To enable inputs, copy runtime.env.example to runtime.env and follow the [deployment handoff](DEPLOYMENT.md#container-deployment). Existing installations must run database preflight before startup. Use a separate Compose project for experimentation.
+
 ## Build
 
 Use JDK 17 and Maven 3.8 or newer. From the repository root, run

@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.0.0
+
+- Added multi-platform GHCR packaging, a non-root Compose deployment, health checks, persistence and migration smoke tests.
 
 - Added an optional read-only inventory dashboard with live activity, history, filtered exports and an isolated demo.
 

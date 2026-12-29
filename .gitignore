@@ -58,3 +58,8 @@ bin/
 .env
 .env.*
 !.env.example
+
+# Deployment configuration
+/runtime.env
+/config/*
+!/config/.gitkeep

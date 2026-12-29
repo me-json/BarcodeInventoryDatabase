@@ -1,0 +1,24 @@
+services:
+  inventory:
+    image: ${WATERFRONT_IMAGE:-ghcr.io/me-json/waterfront-inventory:1.0.0}
+    restart: unless-stopped
+    stop_grace_period: 30s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,exec,nosuid,nodev,size=128m,mode=1777
+    env_file:
+      - path: ./runtime.env
+        required: false
+        format: raw
+    environment:
+      DASHBOARD_BIND: 0.0.0.0
+      DASHBOARD_PORT: "8099"
+    volumes:
+      - inventory-data:/data
+      - ./config:/config:ro
+    ports:
+      - "${DASHBOARD_ADDRESS:-127.0.0.1}:${DASHBOARD_HOST_PORT:-8099}:8099"
+volumes:
+  inventory-data:
