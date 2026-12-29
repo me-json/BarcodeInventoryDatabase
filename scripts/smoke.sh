@@ -17,7 +17,7 @@ MQTT_PASSWORD=test-only
 MQTT_TOPIC=fixture
 HTTP_BIND=0.0.0.0
 HTTP_PORT=8080
-HTTP_TOKEN_TEST=local-test-only
+HTTP_TOKEN_packing=local-test-only
 ENV
 cat > "$work/ports.yaml" <<'YAML'
 services:
@@ -54,9 +54,24 @@ scan=http://$(stack port inventory 8080)/api/scans
 for code in C021 I000021; do
   curl -fsS -H 'Authorization: Bearer local-test-only' -H 'Content-Type: text/plain' --data "$code" "$scan"
 done
+# Switch the existing deployment to YAML without changing storage.
+python3 - "$work/config/waterfront.yaml" <<'PY'
+import pathlib, sys
+template = pathlib.Path("waterfront.example.yaml").read_text()
+pathlib.Path(sys.argv[1]).write_text(template.replace("http:\n  enabled: false","http:\n  enabled: true"))
+PY
+cat > "$work/runtime.env" <<'ENV'
+WATERFRONT_CONFIG=/config/waterfront.yaml
+MQTT_SCANNER_PASSWORD=test-only
+PACKING_TOKEN=local-test-only
+DB_URL=jdbc:sqlite:/data/decoy.db
+ENV
 start
+stack exec -T inventory test ! -e /data/decoy.db
 curl -fsS "$web/api/inventory?container_barcode=21" | python3 -c 'import json,sys; assert json.load(sys.stdin)["rows"][0]["item_barcode"]=="I000021"'
 curl -fsS "$web/api/history" | python3 -c 'import json,sys; assert json.load(sys.stdin)["total"]==2'
+scan=http://$(stack port inventory 8080)/api/scans
+test "$(curl -sS -o /dev/null -w '%{http_code}' -H 'Authorization: Bearer local-test-only' -H 'Content-Type: text/plain' --data I999 "$scan")" = 409
 stack stop
 status 0 CURRENT
 # Replace only the disposable fixture with a frozen V1 backup.

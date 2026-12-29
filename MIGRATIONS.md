@@ -1,6 +1,8 @@
 # Database lifecycle
 
-Use the target release JAR with the same DB_URL, DB_USERNAME and DB_PASSWORD as the service. Both commands exit without starting scanner inputs. Use a dedicated PostgreSQL schema or SQLite file.
+In file mode supply the same WATERFRONT_CONFIG mount and database secret as the service. Both database commands read database.url from that file, ignore legacy DB_URL and skip scanner credentials. They do not validate the complete service configuration.
+
+In environment mode use the target release JAR with the same DB_URL, DB_USERNAME and DB_PASSWORD as the service. Both commands exit without starting scanner inputs. Use a dedicated PostgreSQL schema or SQLite file.
 
 ```sh
 jar=target/waterfront-inventory-1.0-SNAPSHOT.jar

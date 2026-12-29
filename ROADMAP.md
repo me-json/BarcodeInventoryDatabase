@@ -16,6 +16,7 @@ The garage workflow is the baseline. Select a container, scan items, then find t
 | 9 | Unified dashboard with search, movement history, exports and live activity | Implemented locally, production parity pending |
 | 9.5 | Optional YAML container groups and outcome analytics | Local implementation, business validation pending |
 | 10 | Versioned Docker images and GHCR publication | Implemented, verify release workflow before deployment |
+| 10.5 | Unified YAML, named secrets and legacy configuration compatibility | Implemented |
 | 11 | Ansible deployment and rollback | Next |
 
 Keep Datasette until the unified dashboard passes lookup and export checks. Use [scan history](ARCHITECTURE.md#investigation-and-history) to distinguish confirmations from moves.

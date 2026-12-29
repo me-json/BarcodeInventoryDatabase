@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.0
+
+- Added opt-in unified YAML with named secret references, nested inputs and inline analytics. Environment-only deployments remain supported. No schema change.
+- Health probes and database commands use the same configuration source as startup.
+
 ## 1.0.0
 
 - Added multi-platform GHCR packaging, a non-root Compose deployment, health checks, persistence and migration smoke tests.

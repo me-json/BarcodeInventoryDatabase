@@ -14,6 +14,10 @@ docker compose --env-file /dev/null up -d --wait
 
 Open [Inventory](http://127.0.0.1:8099). Scanners start disabled. The container stores SQLite in a persistent named volume. To enable inputs, copy runtime.env.example to runtime.env and follow the [deployment handoff](DEPLOYMENT.md#container-deployment). Existing installations must run database preflight before startup. Use a separate Compose project for experimentation.
 
+## One application file
+
+Set `WATERFRONT_CONFIG=/config/waterfront.yaml` in runtime.env to use [unified YAML](waterfront.example.yaml). Supply only named secrets alongside it. The [deployment guide](DEPLOYMENT.md#unified-application-configuration) covers inputs, analytics and upgrades. Leave the selector unset to use the environment-only examples below. No scanner IDs belong in either configuration.
+
 ## Build
 
 Use JDK 17 and Maven 3.8 or newer. From the repository root, run

@@ -4,8 +4,8 @@ import java.util.Map;
 /** Separate Docker probe. Never initializes storage or publishes scanner events. */
 public final class HealthCheck {
     public static void main(String[] args) {
-        var env = System.getenv();
         try {
+            var env = Settings.load(System.getenv(),false).values();
             if (Schema.command(new String[]{"--db-status"},env) != 0) System.exit(1);
             if (env.containsKey("DASHBOARD_PORT")) {
                 String bind = local(env.getOrDefault("DASHBOARD_BIND","127.0.0.1"));

@@ -1,5 +1,31 @@
 # Deploying Waterfront Inventory
 
+## Unified application configuration
+
+For v1.1.0 and later, copy [waterfront.example.yaml](waterfront.example.yaml) to config/waterfront.yaml in the deployment directory. The reference stack mounts config read-only. Set WATERFRONT_CONFIG=/config/waterfront.yaml in runtime.env alongside only the referenced secret variables. Supply their actual values from your secret manager. Do not copy a development .env into production.
+
+- Without WATERFRONT_CONFIG the v1.0.0 environment settings and ANALYTICS_FILE still work. With it, YAML is authoritative. Legacy settings including DB_URL and Compose dashboard defaults are ignored. A missing file, malformed YAML, unknown top-level key or missing required credential stops startup. Use a single UTF-8 YAML document and quote string values that YAML could parse as numbers or booleans.
+- database.url is mandatory. PostgreSQL also accepts username and password_env. Keep passwords out of URLs. Example JDBC URL `jdbc:postgresql://db:5432/inventory`.
+- mqtt.mode accepts disabled, embedded or external. Embedded users are login names mapped to password_env references. No device registration is needed. Publishers can share credentials and a topic with distinct stable MQTT client IDs. The app tracks each selection in memory until the Java process stops. External MQTT uses the published topic as station identity. Replace the entire mqtt block for an external subscriber, for example
+
+```yaml
+mqtt:
+  mode: external
+  host: broker
+  port: 1883
+  topic: "inventory/+"
+  username: subscriber
+  password_env: BROKER_PASSWORD
+```
+
+- http.tokens maps station names to token_env references. Each enabled station needs a distinct token. serial.port identifies a single local device. Only enabled inputs resolve their secret references. Omitted services are disabled. Configure the dashboard explicitly if the service needs to stay running without scanner inputs.
+- In the reference stack keep dashboard.bind at 0.0.0.0 and dashboard.port at 8099. For a custom logo mount a readable JPEG or PNG and set dashboard.logo to its container path. Verify /logo and the header. Publish MQTT or HTTP ports separately in Compose. Use non-overlapping ports.
+- Use barcode.item_prefix, barcode.container_prefix and logging.level as in the example. For reports put the entire analytics mapping in the same document. Invalid group definitions disable reports without disabling scanning. Invalid YAML syntax prevents parsing the whole document.
+- For changes, pause scans, replace the configuration, and recreate the service. The running process does not hot reload. A new health probe reads the file again. Verify schema status with the same settings, then health, lookup, analytics and a controlled scan. Select a container again after restart.
+- To upgrade from v1.0.0, preserve the old environment and image digest. Confirm that database.url resolves to the same mount and run preflight before startup. Both releases use schema V2. To revert configuration, restore the old environment and unset WATERFRONT_CONFIG before recreating the previous image. Older binaries ignore the YAML selector.
+
+The environment variable reference below applies to environment-only operation.
+
 ## Current JAR
 
 Build this checkout with JDK 17 or newer and Maven using `mvn clean package`. The [test guide](CONTRIBUTING.md) covers PostgreSQL verification. The runtime needs Java 17 or newer. Embedded mode hosts MQTT inside Java. External mode connects outbound. HTTP and serial are opt-in.
@@ -35,7 +61,7 @@ Run `java -jar target/waterfront-inventory-1.0-SNAPSHOT.jar` from the build dire
 
 ## Container deployment
 
-Use Compose v2.30+ and Linux amd64 or arm64. Release v1.0.0 maps to ghcr.io/me-json/waterfront-inventory:1.0.0. For deployments pin the multi-platform digest from the successful publish job summary. If GHCR requires login, provision read-only package access through the deployment credential store. Verify the pull before stopping writers.
+Use Compose v2.30+ and Linux amd64 or arm64. Release v1.1.0 maps to ghcr.io/me-json/waterfront-inventory:1.1.0. For deployments pin the multi-platform digest from the successful publish job summary. If GHCR requires login, provision read-only package access through the deployment credential store. Verify the pull before stopping writers.
 
 Keep compose.yaml, a config directory, runtime.env (0600) and a non-secret deploy.env in a stable project directory. Render runtime.env from Ansible Vault using runtime.env.example as a starting point. Raw env_file values must be unquoted single lines. Do not print resolved Compose environments. Environment variables are visible to Docker administrators. Keep config files readable by UID 10001. Recreate the container after configuration changes.
 
@@ -63,7 +89,7 @@ services:
       - "192.0.2.10:1883:1883"
 ```
 
-Set DB_URL=jdbc:sqlite:/data/inventory.db. For embedded MQTT set MQTT_MODE=embedded, MQTT_BIND=0.0.0.0, MQTT_PORT=1883 and the actual topic and accounts in runtime.env. For external mode omit the inbound port and configure the existing broker hostname and subscription instead. For HTTP add a distinct port mapping and set HTTP_BIND=0.0.0.0, HTTP_PORT and tokens. For serial map the device under devices, add its numeric group under group_add and set SERIAL_PORT to the container path. For PostgreSQL use a reachable JDBC URL and credentials. Never share SQLite across machines.
+For YAML use the corresponding keys above. For environment-only deployments set DB_URL=jdbc:sqlite:/data/inventory.db. For embedded MQTT set MQTT_MODE=embedded, MQTT_BIND=0.0.0.0, MQTT_PORT=1883 and the actual topic and accounts in runtime.env. For external mode omit the inbound port and configure the existing broker hostname and subscription instead. For HTTP add a distinct port mapping and set HTTP_BIND=0.0.0.0, HTTP_PORT and tokens. For serial map the device under devices, add its numeric group under group_add and set SERIAL_PORT to the container path. For PostgreSQL use a reachable JDBC URL and credentials. Never share SQLite across machines.
 
 ### Deployment sequence for automation
 

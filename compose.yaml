@@ -1,6 +1,6 @@
 services:
   inventory:
-    image: ${WATERFRONT_IMAGE:-ghcr.io/me-json/waterfront-inventory:1.0.0}
+    image: ${WATERFRONT_IMAGE:-ghcr.io/me-json/waterfront-inventory:1.1.0}
     restart: unless-stopped
     stop_grace_period: 30s
     read_only: true

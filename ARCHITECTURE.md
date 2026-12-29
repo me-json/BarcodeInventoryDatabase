@@ -65,6 +65,10 @@ Analytics reads exact, case-sensitive container groups from YAML once at startup
 - The box spans the 25th to 75th percentile with a median line and min/max whiskers. Quartiles interpolate between sorted values at (n − 1) × percentile. Outliers are retained. Durations use elapsed 24-hour days.
 - Each refresh reads full history in event ID order and holds per-item statistics in memory. Measure performance before deploying against large datasets.
 
+### Configuration boundary
+
+Settings maps an explicit YAML document into the existing Config and InputConfig validators and passes inline report definitions to Analytics. Secret references resolve from the process environment at startup. No scanner IDs or selection state are persisted in configuration. A stable MQTT client ID preserves selection on reconnect to the same running instance. Java restart clears it. Database commands resolve only storage settings. Without WATERFRONT_CONFIG the environment-only path is unchanged.
+
 ### Container boundary
 
 The build stage compiles the shaded JAR. The runtime runs Java 17 as UID 10001 with external storage and configuration. Compose publishes dashboard access on loopback by default. MQTT, HTTP input and serial are optional. The deployment repository owns host networking, TLS, secret material, backup scheduling and orchestration. Releases select tested native images by digest.

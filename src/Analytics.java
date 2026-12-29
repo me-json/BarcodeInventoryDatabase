@@ -34,7 +34,10 @@ final class Analytics {
         options.setCodePointLimit(65536);
         var root = (Map<?,?>) new Yaml(new SafeConstructor(options)).load(input);
         require(root.keySet().equals(Set.of("analytics")));
-        var settings = (Map<?,?>) root.get("analytics");
+        return fromSettings((Map<?,?>)root.get("analytics"));
+    }
+
+    static Analytics fromSettings(Map<?,?> settings) {
         require(Set.of("enabled","container_groups").containsAll(settings.keySet()));
         if (Boolean.FALSE.equals(settings.get("enabled"))) return null;
         require(Boolean.TRUE.equals(settings.get("enabled")));

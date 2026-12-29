@@ -42,3 +42,5 @@ For analytics changes, check first entry, repeat entry, same-group moves, incomp
 Run `docker build -t waterfront:candidate .` then `bash scripts/smoke.sh waterfront:candidate`. Requires Docker Compose 2.30+, Python 3 and curl. The test uses a separate project, synthetic SQLite, loopback ports and a temporary volume. It verifies health, HTTP writes, persistence, analytics, schema upgrade and backup restoration.
 
 For an approved release, push a new annotated vMAJOR.MINOR.PATCH tag on the reviewed main revision. Never move a release tag. CI runs the JDK suite and native amd64 and arm64 smoke tests. Only a successful tagged build can publish the tested images. The publish job records the multi-platform digest. Verify the manifest and pull access before handing off. No job deploys to a host.
+
+SettingsTest covers both configuration modes. The Compose test starts in environment mode, switches to the mounted YAML example with synthetic credentials and a decoy DB_URL, and checks retained data, empty selection after restart and migration targeting. Keep both paths covered.

@@ -1,0 +1,44 @@
+database:
+  url: jdbc:sqlite:/data/inventory.db
+
+mqtt:
+  mode: embedded
+  bind: 0.0.0.0
+  port: 1883
+  topic: WFSCAN
+  users:
+    scanner:
+      password_env: MQTT_SCANNER_PASSWORD
+
+http:
+  enabled: false
+  bind: 0.0.0.0
+  port: 8080
+  tokens:
+    packing:
+      token_env: PACKING_TOKEN
+
+serial:
+  enabled: false
+  port: /dev/ttyUSB0
+  baud: 9600
+
+dashboard:
+  enabled: true
+  bind: 0.0.0.0
+  port: 8099
+  # logo: /config/logo.jpg
+
+logging:
+  level: INFO
+
+barcode:
+  item_prefix: I
+  container_prefix: C
+
+analytics:
+  enabled: true
+  container_groups:
+    - name: Sold
+      containers: [CSOLD]
+      outcome: true
